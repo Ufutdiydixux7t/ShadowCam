@@ -1127,21 +1127,17 @@ private fun ExpandableSettingCard(
     onToggle: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    Column(
-        Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(16.dp))
-            .background(CardBlack).border(1.dp, Hairline, RoundedCornerShape(16.dp))
-    ) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 1.dp)) {
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 14.dp, vertical = 13.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onToggle)
+                .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(icon, null, tint = White, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(13.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, color = White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Spacer(Modifier.height(3.dp))
-                Text(summary, color = Muted, fontSize = 11.sp)
-            }
+            Spacer(Modifier.width(14.dp))
+            Text(title, color = White, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text(summary, color = Muted, fontSize = 12.sp)
+            Spacer(Modifier.width(5.dp))
             Icon(
                 if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                 contentDescription = if (expanded) "إخفاء الخيارات" else "إظهار الخيارات",
@@ -1150,10 +1146,11 @@ private fun ExpandableSettingCard(
             )
         }
         AnimatedVisibility(visible = expanded) {
-            Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 11.dp)) {
+            Column(Modifier.fillMaxWidth().padding(start = 36.dp, bottom = 10.dp)) {
                 content()
             }
         }
+        androidx.compose.material3.HorizontalDivider(color = Hairline.copy(alpha = 0.72f), thickness = 1.dp)
     }
 }
 
