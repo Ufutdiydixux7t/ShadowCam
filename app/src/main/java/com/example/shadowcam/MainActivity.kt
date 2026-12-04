@@ -99,14 +99,14 @@ import com.example.shadowcam.ui.theme.ShadowCamTheme
 import kotlinx.coroutines.delay
 
 private val Ink = Color(0xFF000000)
-private val NearBlack = Color(0xFF090909)
+private val NearBlack = Color(0xFF0A0A0A)
 private val CardBlack = Color(0xFF151515)
 private val RaisedBlack = Color(0xFF1C1C1E)
 private val Hairline = Color(0xFF292929)
-private val NeonRed = Color(0xFFFF1830)
-private val DeepRed = Color(0xFFB00018)
-private val Muted = Color(0xFF929297)
-private val White = Color(0xFFF7F7F8)
+private val NeonRed = Color(0xFFFF0000)
+private val DeepRed = Color(0xFFB00000)
+private val Muted = Color(0xFF8A8A8A)
+private val White = Color(0xFFFFFFFF)
 
 private enum class AppPage { Splash, Home, Gallery, Settings, Notification, Pin }
 private enum class MainTab { Home, Gallery, Settings }
@@ -405,8 +405,8 @@ private fun RecordButton(isRecording: Boolean, onClick: () -> Unit) {
         Box(Modifier.size(188.dp).border(10.dp, NeonRed.copy(alpha = 0.055f * breathe), CircleShape))
         Box(
             Modifier.size(166.dp).shadow(24.dp, CircleShape).clip(CircleShape)
-                .background(Brush.verticalGradient(listOf(Color(0xFFFF3748), Color(0xFFE50020), Color(0xFFAF0019))))
-                .border(1.dp, Color(0xFFFF6974), CircleShape),
+                .background(Brush.verticalGradient(listOf(Color(0xFFFF3939), Color(0xFFD50000), Color(0xFF990000))))
+                .border(1.dp, Color(0xFFFF6666), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             if (isRecording) {
@@ -629,7 +629,7 @@ private fun shadowSwitchColors() = SwitchDefaults.colors(
 private fun SelectPill(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
         modifier.height(37.dp).clip(CircleShape)
-            .background(if (selected) Brush.horizontalGradient(listOf(Color(0xFFFF3948), Color(0xFFE50020))) else Brush.horizontalGradient(listOf(Color(0xFF222224), Color(0xFF19191B))))
+            .background(if (selected) Brush.horizontalGradient(listOf(Color(0xFFFF3939), Color(0xFFD50000))) else Brush.horizontalGradient(listOf(Color(0xFF222224), Color(0xFF19191B))))
             .border(1.dp, if (selected) NeonRed else Hairline, CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -698,7 +698,7 @@ private fun QuickTile(modifier: Modifier, icon: androidx.compose.ui.graphics.vec
 private fun ActionPill(label: String, primary: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector?, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
         modifier.height(46.dp).clip(CircleShape)
-            .background(if (primary) Brush.horizontalGradient(listOf(Color(0xFFFF3344), Color(0xFFE50020))) else Brush.horizontalGradient(listOf(Color(0xFF303033), Color(0xFF242426))))
+            .background(if (primary) Brush.horizontalGradient(listOf(Color(0xFFFF3939), Color(0xFFD50000))) else Brush.horizontalGradient(listOf(Color(0xFF303033), Color(0xFF242426))))
             .clickable(onClick = onClick).padding(horizontal = 15.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
