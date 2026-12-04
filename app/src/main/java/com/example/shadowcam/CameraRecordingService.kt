@@ -22,6 +22,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.MediaStoreOutputOptions
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
@@ -35,6 +36,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import java.text.SimpleDateFormat
+import java.io.File
 import java.util.Date
 import java.util.Locale
 import androidx.compose.runtime.getValue
@@ -90,6 +92,8 @@ class CameraRecordingService : LifecycleService() {
     private var isStarting = false
     private var stopRequested = false
     private var audioEnabled = true
+    private var hideFromGallery = false
+    private var publicStorageRoot = Environment.DIRECTORY_MOVIES
 
     private val timer = object : Runnable {
         override fun run() {
@@ -104,6 +108,12 @@ class CameraRecordingService : LifecycleService() {
         super.onCreate()
         createNotificationChannel()
     }
+
+    private fun appIsEnglish(): Boolean =
+        ShadowCamStorage.preferences(this).getString(ShadowCamStorage.KEY_LANGUAGE, "ar") == "en"
+
+    private fun localizedServiceText(arabic: String, english: String): String =
+        if (appIsEnglish()) english else arabic
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -121,6 +131,9 @@ class CameraRecordingService : LifecycleService() {
         audioEnabled = intent.getBooleanExtra(EXTRA_AUDIO, true)
         val lensFacing = intent.getIntExtra(EXTRA_LENS_FACING, CameraSelector.LENS_FACING_BACK)
         val quality = intent.getStringExtra(EXTRA_QUALITY) ?: "1080p"
+        val preferences = ShadowCamStorage.preferences(this)
+        hideFromGallery = preferences.getBoolean(ShadowCamStorage.KEY_HIDE_FROM_GALLERY, false)
+        publicStorageRoot = ShadowCamStorage.selectedPublicRoot(this)
 
         val audioGranted = !audioEnabled || ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val cameraGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -167,21 +180,35 @@ class CameraRecordingService : LifecycleService() {
 
     private fun beginRecording(capture: VideoCapture<Recorder>) {
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, "ShadowCam_$timestamp.mp4")
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/ShadowCam")
+        val fileName = "ShadowCam_$timestamp.mp4"
+        val pending = if (hideFromGallery) {
+            val directory = ShadowCamStorage.privateVideoDirectory(this)
+            if (!directory.exists() && !directory.mkdirs()) throw IllegalStateException("Cannot create private video folder")
+            capture.output.prepareRecording(this, FileOutputOptions.Builder(File(directory, fileName)).build())
+        } else {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "$publicStorageRoot/ShadowCam/")
+                } else {
+                    val legacyDirectory = Environment.getExternalStoragePublicDirectory("$publicStorageRoot/ShadowCam")
+                    if (!legacyDirectory.exists() && !legacyDirectory.mkdirs()) {
+                        throw IllegalStateException("Cannot create public video folder")
+                    }
+                    @Suppress("DEPRECATION")
+                    put(MediaStore.Video.Media.DATA, File(legacyDirectory, fileName).absolutePath)
+                }
             }
+            val output = MediaStoreOutputOptions.Builder(
+                contentResolver,
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            ).setContentValues(values).build()
+            capture.output.prepareRecording(this, output)
         }
-        val output = MediaStoreOutputOptions.Builder(
-            contentResolver,
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        ).setContentValues(values).build()
-
-        var pending = capture.output.prepareRecording(this, output)
-        if (audioEnabled) pending = pending.withAudioEnabled()
-        recording = pending.start(ContextCompat.getMainExecutor(this)) { event ->
+        var activePending = pending
+        if (audioEnabled) activePending = activePending.withAudioEnabled()
+        recording = activePending.start(ContextCompat.getMainExecutor(this)) { event ->
             when (event) {
                 is VideoRecordEvent.Start -> {
                     isStarting = false
@@ -200,12 +227,14 @@ class CameraRecordingService : LifecycleService() {
                     val savedUri = event.outputResults.outputUri
                     recording = null
                     if (event.hasError()) {
-                        val reason = "فشل حفظ الفيديو (رمز ${event.error})"
+                        val reason = localizedServiceText("فشل حفظ الفيديو (رمز ${event.error})", "Video save failed (code ${event.error})")
                         CameraRecordingState.errorMessage = reason
                         Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
                     } else {
                         CameraRecordingState.lastSavedVideo = savedUri
-                        Toast.makeText(this, "تم حفظ الفيديو في Movies/ShadowCam", Toast.LENGTH_LONG).show()
+                        val folderName = if (hideFromGallery) localizedServiceText("مساحة ShadowCam المخفية", "ShadowCam private storage") else "$publicStorageRoot/ShadowCam"
+                        val savedMessage = localizedServiceText("تم حفظ الفيديو في $folderName", "Video saved to $folderName")
+                        Toast.makeText(this, savedMessage, Toast.LENGTH_LONG).show()
                     }
                     finishService()
                 }
@@ -242,10 +271,16 @@ class CameraRecordingService : LifecycleService() {
     }
 
     private fun failAndStop(message: String) {
+        val displayMessage = if (appIsEnglish()) when {
+            message.startsWith("يلزم منح إذن الكاميرا") -> "Camera permission is required" + if (audioEnabled) " along with microphone permission." else "."
+            message.startsWith("تعذر بدء خدمة التسجيل") -> "Could not start recording service. Check permissions and notification settings."
+            message.startsWith("تعذر تشغيل الكاميرا:") -> "Could not start camera: ${message.substringAfter("تعذر تشغيل الكاميرا:").trim()}"
+            else -> message
+        } else message
         isStarting = false
-        CameraRecordingState.errorMessage = message
+        CameraRecordingState.errorMessage = displayMessage
         CameraRecordingState.isRecording = false
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        Toast.makeText(this, displayMessage, Toast.LENGTH_LONG).show()
         finishService()
     }
 
@@ -280,10 +315,10 @@ class CameraRecordingService : LifecycleService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "تسجيل ShadowCam",
+                localizedServiceText("تسجيل ShadowCam", "ShadowCam recording"),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "إشعار واضح أثناء تسجيل الفيديو بالكاميرا"
+                description = localizedServiceText("إشعار واضح أثناء تسجيل الفيديو بالكاميرا", "A visible notification while recording video")
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 setShowBadge(false)
             }
@@ -306,8 +341,8 @@ class CameraRecordingService : LifecycleService() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_recording)
-            .setContentTitle("ShadowCam — التسجيل نشط")
-            .setContentText("التصوير مستمر. اضغط لإيقاف التسجيل.")
+            .setContentTitle(localizedServiceText("ShadowCam — التسجيل نشط", "ShadowCam — recording active"))
+            .setContentText(localizedServiceText("التصوير مستمر. اضغط لإيقاف التسجيل.", "Recording is ongoing. Tap to stop."))
             .setContentIntent(openApp)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -315,7 +350,7 @@ class CameraRecordingService : LifecycleService() {
             .setOnlyAlertOnce(true)
             .setWhen(if (startedAtMillis > 0L) startedAtMillis else System.currentTimeMillis())
             .setUsesChronometer(true)
-            .addAction(R.drawable.ic_stat_recording, "إيقاف التسجيل", stopIntent)
+            .addAction(R.drawable.ic_stat_recording, localizedServiceText("إيقاف التسجيل", "Stop recording"), stopIntent)
             .build()
     }
 

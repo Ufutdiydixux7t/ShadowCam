@@ -4,8 +4,12 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -22,6 +26,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -81,13 +86,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
+import androidx.compose.material3.Text as MaterialText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -106,6 +112,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -113,16 +123,114 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import com.example.shadowcam.ui.theme.ShadowCamTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-private val Ink = Color(0xFF000000)
-private val NearBlack = Color(0xFF0A0A0A)
-private val CardBlack = Color(0xFF151515)
-private val RaisedBlack = Color(0xFF1C1C1E)
-private val Hairline = Color(0xFF292929)
+private var Ink by mutableStateOf(Color(0xFF000000))
+private var NearBlack by mutableStateOf(Color(0xFF0A0A0A))
+private var CardBlack by mutableStateOf(Color(0xFF151515))
+private var RaisedBlack by mutableStateOf(Color(0xFF1C1C1E))
+private var Hairline by mutableStateOf(Color(0xFF292929))
 private val NeonRed = Color(0xFFFF0000)
 private val DeepRed = Color(0xFFB00000)
-private val Muted = Color(0xFF8A8A8A)
-private val White = Color(0xFFFFFFFF)
+private var Muted by mutableStateOf(Color(0xFF8A8A8A))
+private var White by mutableStateOf(Color(0xFFFFFFFF))
+private var currentAppLanguage by mutableStateOf("ar")
+
+private fun applyPalette(dark: Boolean) {
+    Ink = if (dark) Color(0xFF000000) else Color(0xFFF4F4F6)
+    NearBlack = if (dark) Color(0xFF0A0A0A) else Color(0xFFFFFFFF)
+    CardBlack = if (dark) Color(0xFF151515) else Color(0xFFFFFFFF)
+    RaisedBlack = if (dark) Color(0xFF1C1C1E) else Color(0xFFE9E9EC)
+    Hairline = if (dark) Color(0xFF292929) else Color(0xFFD4D4D8)
+    Muted = if (dark) Color(0xFF8A8A8A) else Color(0xFF66666B)
+    White = if (dark) Color(0xFFFFFFFF) else Color(0xFF17171A)
+}
+
+private val englishCopy = mapOf(
+    "الإعدادات" to "Settings", "إشعار التسجيل" to "Recording notification", "العربية" to "Arabic",
+    "اسمح بإشعارات ShadowCam ليبقى التسجيل واضحًا ويمكن إيقافه من شاشة القفل." to "Allow ShadowCam notifications so recording remains visible and can be stopped from the lock screen.",
+    "يلزم إذن التخزين لحفظ الفيديو على هذا الإصدار من Android." to "Storage permission is required to save video on this Android version.",
+    "يحتاج التسجيل إلى إذن الكاميرا" to "Recording needs camera permission",
+    " والميكروفون." to " and microphone permission.",
+    "أوقف التسجيل أولًا لتغيير الكاميرا." to "Stop recording before changing the camera.",
+    "أوقف التسجيل أولًا لتغيير الجودة." to "Stop recording before changing quality.",
+    "أوقف التسجيل أولًا لتغيير إعداد الصوت." to "Stop recording before changing audio settings.",
+    "يحتاج التسجيل إلى إذن الكاميرا والميكروفون." to "Recording needs camera and microphone permission.",
+    "يحتاج التسجيل إلى إذن الكاميرا." to "Recording needs camera permission.",
+    "جاري التسجيل الآن" to "Recording now", "معاينة مباشرة" to "Live preview",
+    "اضغط للإيقاف" to "Tap to stop", "اضغط للبدء" to "Tap to start",
+    "يحفظ الفيديو في Movies/ShadowCam" to "Saves video to Movies/ShadowCam",
+    "كاميرا" to "Camera", "خلفية" to "Rear", "أمامية" to "Front",
+    "جودة الفيديو" to "Video quality", "الصوت" to "Audio", "مع الصوت" to "With audio", "بدون صوت" to "Muted",
+    "المعرض" to "Gallery", "خيارات الفيديو" to "Video options", "مشاركة" to "Share",
+    "إعادة تسمية" to "Rename", "حذف" to "Delete", "تشغيل الفيديو" to "Play video",
+    "تسجيل الصوت" to "Record audio", "الكاميرا الافتراضية" to "Default camera",
+    "يبقى إشعار Android مع زر إيقاف التسجيل. ويتبع عرضه على شاشة القفل إعدادات الجهاز." to "The Android notification stays visible with a stop button. Lock-screen visibility follows your device settings.",
+    "موقع التخزين" to "Storage location", "في الذاكرة  ⌄" to "Internal storage  ⌄",
+    "لغة التطبيق" to "App language", "قفل التطبيق بكلمة سر" to "Lock app with PIN",
+    "الوضع الليلي" to "Dark mode", "الإشعار يظل ظاهرًا أثناء التسجيل لضمان وضوح حالة التطبيق." to "The notification remains visible while recording to show the app's status.",
+    "اختر اللغة المفضلة" to "Choose your preferred language", "الجمعة، 4 ديسمبر" to "Friday, December 4",
+    "الإنترنت" to "Internet", "الإشعارات" to "Notifications", "ShadowCam  ·  الآن" to "ShadowCam · now",
+    "لا يوجد تسجيل نشط" to "No active recording", "إيقاف" to "Stop", "إخفاء اللوحة" to "Hide panel",
+    "الإشعار واضح أثناء التسجيل ولا يخفي نشاط الكاميرا." to "The notification stays visible and does not conceal camera activity.",
+    "رجوع" to "Back", "أدخل رمز المرور" to "Enter PIN", "أدخل رمز المرور للوصول إلى التطبيق." to "Enter your PIN to access the app.",
+    "حذف رقم" to "Delete digit", "خيارات" to "Options", "الرئيسية" to "Home",
+    "يحفظ الفيديو في مساحة ShadowCam المخفية" to "Saves to ShadowCam private storage",
+    "لا توجد فيديوهات بعد" to "No videos yet", "ابدأ التسجيل وستظهر مقاطع ShadowCam هنا." to "Start recording and your ShadowCam clips will appear here.",
+    "Movies/ShadowCam" to "Movies/ShadowCam", "DCIM/ShadowCam" to "DCIM/ShadowCam",
+    "إخفاء مجلد ShadowCam من معرض الصور" to "Hide the ShadowCam folder from photo gallery",
+    "أوقف التسجيل أولًا لتغيير إعداد الإخفاء." to "Stop recording before changing the hide setting.",
+    "تعذر نقل بعض الفيديوهات؛ لم يتغير إعداد الإخفاء." to "Some videos could not be moved; the hide setting was not changed.",
+    "أوقف التسجيل أولًا لتغيير موقع التخزين." to "Stop recording before changing the storage location.",
+    "تعذر فتح هذا الفيديو. تأكد من وجود مشغل فيديو." to "Couldn't open this video. Make sure a video player is installed."
+)
+
+private fun localized(value: String): String {
+    if (currentAppLanguage != "en") return value
+    englishCopy[value]?.let { return it }
+    return value
+        .replace("ShadowCam يصور الآن - ", "ShadowCam is recording - ")
+        .replace("تم حفظ الفيديو في ", "Video saved to ")
+        .replace("يحفظ الفيديو في ", "Saves video to ")
+        .replace("مساحة ShadowCam المخفية", "ShadowCam private storage")
+        .replace("تعذر بدء التسجيل:", "Couldn't start recording:")
+        .replace("تحقق من الأذونات", "check permissions")
+        .replace("العربية", "Arabic")
+}
+
+private fun showLocalizedToast(context: Context, message: String, duration: Int = Toast.LENGTH_SHORT) {
+    Toast.makeText(context, localized(message), duration).show()
+}
+
+@Composable
+private fun Text(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    fontSize: TextUnit = TextUnit.Unspecified,
+    fontWeight: FontWeight? = null,
+    fontFamily: FontFamily? = null,
+    letterSpacing: TextUnit = TextUnit.Unspecified,
+    textAlign: TextAlign? = null,
+    lineHeight: TextUnit = TextUnit.Unspecified,
+    overflow: TextOverflow = TextOverflow.Clip,
+    softWrap: Boolean = true,
+    maxLines: Int = Int.MAX_VALUE,
+    minLines: Int = 1,
+    style: TextStyle = MaterialTheme.typography.bodyMedium
+) {
+    MaterialText(
+        text = localized(text), modifier = modifier, color = color, fontSize = fontSize,
+        fontWeight = fontWeight, fontFamily = fontFamily, letterSpacing = letterSpacing,
+        textAlign = textAlign, lineHeight = lineHeight, overflow = overflow,
+        softWrap = softWrap, maxLines = maxLines, minLines = minLines, style = style
+    )
+}
 
 private enum class AppPage { Splash, Home, Gallery, Settings, Notification, Pin }
 private enum class MainTab { Home, Gallery, Settings }
@@ -133,7 +241,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
-        setContent { ShadowCamTheme { ShadowCamApp() } }
+        setContent { ShadowCamApp() }
     }
 }
 
@@ -147,7 +255,7 @@ private fun startCameraRecordingService(context: Context, cameraIsBack: Boolean,
     try {
         ContextCompat.startForegroundService(context, intent)
     } catch (exception: RuntimeException) {
-        Toast.makeText(context, "تعذر بدء التسجيل: ${exception.localizedMessage ?: "تحقق من الأذونات"}", Toast.LENGTH_LONG).show()
+        showLocalizedToast(context, "تعذر بدء التسجيل: ${exception.localizedMessage ?: "تحقق من الأذونات"}", Toast.LENGTH_LONG)
     }
 }
 
@@ -156,16 +264,61 @@ private fun ShadowCamApp() {
     var page by remember { mutableStateOf(AppPage.Splash) }
     var selectedTab by remember { mutableStateOf(MainTab.Home) }
     val context = LocalContext.current
+    val preferences = remember(context) { ShadowCamStorage.preferences(context) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val isRecording = CameraRecordingState.isRecording
     val elapsedSeconds = CameraRecordingState.elapsedSeconds
-    var cameraIsBack by remember { mutableStateOf(true) }
-    var videoQuality by remember { mutableStateOf("1080p") }
-    var audioEnabled by remember { mutableStateOf(true) }
+    var cameraIsBack by remember { mutableStateOf(preferences.getBoolean(ShadowCamStorage.KEY_CAMERA_BACK, true)) }
+    var videoQuality by remember { mutableStateOf(preferences.getString(ShadowCamStorage.KEY_VIDEO_QUALITY, "1080p")?.takeIf { it in listOf("720p", "1080p", "4K") } ?: "1080p") }
+    var audioEnabled by remember { mutableStateOf(preferences.getBoolean(ShadowCamStorage.KEY_AUDIO_ENABLED, true)) }
     var passwordEnabled by remember { mutableStateOf(true) }
-    var nightMode by remember { mutableStateOf(true) }
+    var nightMode by remember { mutableStateOf(preferences.getBoolean(ShadowCamStorage.KEY_NIGHT_MODE, true)) }
     var pin by remember { mutableStateOf("") }
-    var showMenuFor by remember { mutableStateOf<Int?>(null) }
-    var appLanguage by remember { mutableStateOf("العربية") }
+    var appLanguage by remember { mutableStateOf(preferences.getString(ShadowCamStorage.KEY_LANGUAGE, "ar")?.takeIf { it in listOf("ar", "en") } ?: "ar") }
+    var storageRoot by remember { mutableStateOf(ShadowCamStorage.selectedPublicRoot(context)) }
+    var hideFromGallery by remember { mutableStateOf(preferences.getBoolean(ShadowCamStorage.KEY_HIDE_FROM_GALLERY, false)) }
+    var galleryRefreshKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(nightMode, appLanguage, videoQuality, audioEnabled, cameraIsBack) {
+        preferences.edit()
+            .putBoolean(ShadowCamStorage.KEY_NIGHT_MODE, nightMode)
+            .putString(ShadowCamStorage.KEY_LANGUAGE, appLanguage)
+            .putString(ShadowCamStorage.KEY_VIDEO_QUALITY, videoQuality)
+            .putBoolean(ShadowCamStorage.KEY_AUDIO_ENABLED, audioEnabled)
+            .putBoolean(ShadowCamStorage.KEY_CAMERA_BACK, cameraIsBack)
+            .apply()
+        currentAppLanguage = appLanguage
+        applyPalette(nightMode)
+    }
+
+    fun setHideFromGallery(enabled: Boolean) {
+        if (isRecording) {
+            showLocalizedToast(context, "أوقف التسجيل أولًا لتغيير إعداد الإخفاء.", Toast.LENGTH_LONG)
+            return
+        }
+        scope.launch {
+            val changed = withContext(Dispatchers.IO) {
+                if (enabled) ShadowCamStorage.movePublicVideosToPrivate(context)
+                else ShadowCamStorage.movePrivateVideosToPublic(context, storageRoot)
+            }
+            if (changed) {
+                hideFromGallery = enabled
+                preferences.edit().putBoolean(ShadowCamStorage.KEY_HIDE_FROM_GALLERY, enabled).apply()
+                galleryRefreshKey++
+            } else {
+                showLocalizedToast(context, "تعذر نقل بعض الفيديوهات؛ لم يتغير إعداد الإخفاء.", Toast.LENGTH_LONG)
+            }
+        }
+    }
+
+    fun selectStorageRoot(root: String) {
+        if (isRecording) {
+            showLocalizedToast(context, "أوقف التسجيل أولًا لتغيير موقع التخزين.", Toast.LENGTH_LONG)
+            return
+        }
+        storageRoot = root
+        preferences.edit().putString(ShadowCamStorage.KEY_PUBLIC_ROOT, root).apply()
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -188,7 +341,7 @@ private fun ShadowCamApp() {
             } else {
                 "يحتاج التسجيل إلى إذن الكاميرا" + if (audioEnabled) " والميكروفون." else "."
             }
-            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            showLocalizedToast(context, message, Toast.LENGTH_LONG)
         }
     }
 
@@ -222,9 +375,10 @@ private fun ShadowCamApp() {
         }
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Surface(color = Ink, contentColor = White, modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.fillMaxSize().background(Ink)) {
+    ShadowCamTheme(darkTheme = nightMode) {
+        CompositionLocalProvider(LocalLayoutDirection provides if (appLanguage == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr) {
+            Surface(color = Ink, contentColor = White, modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.fillMaxSize().background(Ink)) {
                 WaveBackdrop(modifier = Modifier.fillMaxSize())
                 when (page) {
                     AppPage.Splash -> SplashScreen()
@@ -234,19 +388,20 @@ private fun ShadowCamApp() {
                         cameraIsBack = cameraIsBack,
                         videoQuality = videoQuality,
                         audioEnabled = audioEnabled,
+                        storageLocation = if (hideFromGallery) "يحفظ الفيديو في مساحة ShadowCam المخفية" else "يحفظ الفيديو في $storageRoot/ShadowCam",
                         onRecord = {
                             if (isRecording) requestRecordingStop() else requestRecordingStart()
                         },
                         onCamera = {
-                            if (isRecording) Toast.makeText(context, "أوقف التسجيل أولًا لتغيير الكاميرا.", Toast.LENGTH_SHORT).show()
+                            if (isRecording) showLocalizedToast(context, "أوقف التسجيل أولًا لتغيير الكاميرا.")
                             else cameraIsBack = !cameraIsBack
                         },
                         onQuality = {
-                            if (isRecording) Toast.makeText(context, "أوقف التسجيل أولًا لتغيير الجودة.", Toast.LENGTH_SHORT).show()
-                            else videoQuality = if (videoQuality == "1080p") "720p" else "1080p"
+                            if (isRecording) showLocalizedToast(context, "أوقف التسجيل أولًا لتغيير الجودة.")
+                            else videoQuality = listOf("720p", "1080p", "4K")[(listOf("720p", "1080p", "4K").indexOf(videoQuality) + 1) % 3]
                         },
                         onAudio = {
-                            if (isRecording) Toast.makeText(context, "أوقف التسجيل أولًا لتغيير إعداد الصوت.", Toast.LENGTH_SHORT).show()
+                            if (isRecording) showLocalizedToast(context, "أوقف التسجيل أولًا لتغيير إعداد الصوت.")
                             else audioEnabled = !audioEnabled
                         },
                         onSettings = { page = AppPage.Settings; selectedTab = MainTab.Settings },
@@ -254,23 +409,33 @@ private fun ShadowCamApp() {
                     )
                     AppPage.Gallery -> GalleryScreen(
                         onTab = goToTab,
-                        menuFor = showMenuFor,
-                        onMenu = { showMenuFor = if (showMenuFor == it) null else it }
+                        refreshKey = galleryRefreshKey
                     )
                     AppPage.Settings -> SettingsScreen(
                         onTab = goToTab,
                         videoQuality = videoQuality,
-                        onQuality = { if (!isRecording) videoQuality = it else Toast.makeText(context, "أوقف التسجيل أولًا لتغيير الجودة.", Toast.LENGTH_SHORT).show() },
+                        onQuality = { if (!isRecording) videoQuality = it else showLocalizedToast(context, "أوقف التسجيل أولًا لتغيير الجودة.") },
                         audioEnabled = audioEnabled,
-                        onAudio = { if (!isRecording) audioEnabled = it else Toast.makeText(context, "أوقف التسجيل أولًا لتغيير إعداد الصوت.", Toast.LENGTH_SHORT).show() },
+                        onAudio = { if (!isRecording) audioEnabled = it else showLocalizedToast(context, "أوقف التسجيل أولًا لتغيير إعداد الصوت.") },
                         cameraIsBack = cameraIsBack,
-                        onCamera = { if (!isRecording) cameraIsBack = it else Toast.makeText(context, "أوقف التسجيل أولًا لتغيير الكاميرا.", Toast.LENGTH_SHORT).show() },
+                        onCamera = { if (!isRecording) cameraIsBack = it else showLocalizedToast(context, "أوقف التسجيل أولًا لتغيير الكاميرا.") },
                         passwordEnabled = passwordEnabled,
                         onPassword = { passwordEnabled = it; if (it) page = AppPage.Pin },
                         nightMode = nightMode,
                         onNightMode = { nightMode = it },
                         appLanguage = appLanguage,
-                        onLanguageChange = { appLanguage = it },
+                        storageRoot = storageRoot,
+                        hideFromGallery = hideFromGallery,
+                        onStorageRoot = ::selectStorageRoot,
+                        onHideFromGallery = ::setHideFromGallery,
+                        onLanguageChange = { language ->
+                            appLanguage = language
+                            currentAppLanguage = language
+                            preferences.edit().putString(ShadowCamStorage.KEY_LANGUAGE, language).apply()
+                            if (Build.VERSION.SDK_INT >= 33) {
+                                context.getSystemService(android.app.LocaleManager::class.java).applicationLocales = android.os.LocaleList.forLanguageTags(language)
+                            }
+                        },
                         onPin = { pin = ""; page = AppPage.Pin }
                     )
                     AppPage.Notification -> NotificationScreen(
@@ -309,6 +474,7 @@ private fun ShadowCamApp() {
                 }
             }
         }
+    }
     }
 }
 
@@ -404,6 +570,7 @@ private fun HomeScreen(
     cameraIsBack: Boolean,
     videoQuality: String,
     audioEnabled: Boolean,
+    storageLocation: String,
     onRecord: () -> Unit,
     onCamera: () -> Unit,
     onQuality: () -> Unit,
@@ -465,7 +632,7 @@ private fun HomeScreen(
             Text(if (isRecording) "اضغط للإيقاف" else "اضغط للبدء", color = White, fontSize = 17.sp, fontWeight = FontWeight.Medium)
             if (isRecording) {
                 Spacer(Modifier.height(8.dp))
-                Text("يحفظ الفيديو في Movies/ShadowCam", color = Muted, fontSize = 11.sp)
+                Text(storageLocation, color = Muted, fontSize = 11.sp)
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -533,7 +700,7 @@ private fun RecordButton(isRecording: Boolean, onClick: () -> Unit) {
 @Composable
 private fun ControlCard(modifier: Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, value: String, onClick: () -> Unit) {
     Column(
-        modifier = modifier.height(98.dp).clip(RoundedCornerShape(18.dp)).background(Brush.verticalGradient(listOf(Color(0xFF202022), CardBlack))).border(1.dp, Hairline, RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(horizontal = 5.dp, vertical = 10.dp),
+        modifier = modifier.height(98.dp).clip(RoundedCornerShape(18.dp)).background(Brush.verticalGradient(listOf(RaisedBlack, CardBlack))).border(1.dp, Hairline, RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(horizontal = 5.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -544,92 +711,94 @@ private fun ControlCard(modifier: Modifier, icon: androidx.compose.ui.graphics.v
 }
 
 @Composable
-private fun GalleryScreen(onTab: (MainTab) -> Unit, menuFor: Int?, onMenu: (Int) -> Unit) {
+private fun GalleryScreen(onTab: (MainTab) -> Unit, refreshKey: Int) {
+    val context = LocalContext.current
+    var videos by remember { mutableStateOf(emptyList<RecordedVideo>()) }
+    LaunchedEffect(refreshKey) {
+        videos = withContext(Dispatchers.IO) { ShadowCamStorage.loadVideos(context) }
+    }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         ScreenHeader("المعرض", onBack = { onTab(MainTab.Home) }, trailing = null)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).padding(bottom = 94.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            VideoCard(0, "4 ديسمبر - 3:45 عصراً", "12:30 دقيقة", "250 MB", menuFor == 0, { onMenu(0) })
-            VideoCard(1, "3 ديسمبر - 8:20 مساءً", "08:15 دقيقة", "180 MB", menuFor == 1, { onMenu(1) })
-            VideoCard(2, "2 ديسمبر - 6:10 مساءً", "15:24 دقيقة", "320 MB", menuFor == 2, { onMenu(2) })
-            VideoCard(3, "1 ديسمبر - 5:12 مساءً", "20:10 دقيقة", "420 MB", menuFor == 3, { onMenu(3) })
+        if (videos.isEmpty()) {
+            Column(Modifier.weight(1f).fillMaxWidth().padding(bottom = 76.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(Icons.Filled.PhotoLibrary, null, tint = Muted, modifier = Modifier.size(45.dp))
+                Spacer(Modifier.height(12.dp))
+                Text("لا توجد فيديوهات بعد", color = White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(5.dp))
+                Text("ابدأ التسجيل وستظهر مقاطع ShadowCam هنا.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+            }
+        } else {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).padding(bottom = 94.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                videos.forEach { video -> VideoCard(video) {
+                    try {
+                        val uri = ShadowCamStorage.playableUri(context, video)
+                        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "video/mp4")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(viewIntent, localized("تشغيل الفيديو")))
+                    } catch (_: Exception) {
+                        showLocalizedToast(context, "تعذر فتح هذا الفيديو. تأكد من وجود مشغل فيديو.", Toast.LENGTH_LONG)
+                    }
+                } }
+            }
         }
     }
 }
 
 @Composable
-private fun VideoCard(index: Int, date: String, duration: String, size: String, showMenu: Boolean, onMenu: () -> Unit) {
+private fun VideoCard(video: RecordedVideo, onPlay: () -> Unit) {
+    val dateLocale = if (currentAppLanguage == "en") Locale.ENGLISH else Locale("ar")
+    val date = remember(video.modifiedMillis, dateLocale) {
+        SimpleDateFormat("yyyy/MM/dd  ·  HH:mm", dateLocale).format(Date(video.modifiedMillis))
+    }
+    val durationSeconds = (video.durationMillis / 1_000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    val sizeMb = video.sizeBytes / (1024.0 * 1024.0)
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFF101011)).border(1.dp, Hairline, RoundedCornerShape(18.dp)).padding(9.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(CardBlack).border(1.dp, Hairline, RoundedCornerShape(18.dp)).clickable(onClick = onPlay).padding(9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ScenicThumbnail(index, Modifier.width(118.dp).height(94.dp))
+        VideoThumbnail(video, Modifier.width(118.dp).height(94.dp))
         Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(date, color = White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.AccessTime, null, tint = Muted, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(duration, color = Color(0xFFD2D2D4), fontSize = 12.sp)
+                Text(formatTime(durationSeconds), color = White, fontSize = 12.sp)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Storage, null, tint = Muted, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(size, color = Color(0xFFD2D2D4), fontSize = 12.sp)
-            }
-        }
-        Box {
-            RoundIconButton(Icons.Filled.MoreVert, "خيارات الفيديو", onMenu, size = 34.dp, tint = Muted)
-            if (showMenu) {
-                Card(
-                    modifier = Modifier.width(124.dp).padding(top = 34.dp).align(Alignment.TopEnd),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF242426)),
-                    shape = RoundedCornerShape(12.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
-                ) {
-                    Column(Modifier.padding(vertical = 4.dp)) {
-                        listOf("مشاركة" to Icons.Filled.Share, "إعادة تسمية" to Icons.Filled.Tune, "حذف" to Icons.Filled.Delete).forEach { (label, icon) ->
-                            Row(Modifier.fillMaxWidth().clickable(onClick = onMenu).padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(icon, null, tint = if (label == "حذف") NeonRed else White, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(label, color = White, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
+                Text(String.format(Locale.US, "%.1f MB", sizeMb), color = White, fontSize = 12.sp)
             }
         }
     }
 }
 
 @Composable
-private fun ScenicThumbnail(index: Int, modifier: Modifier = Modifier) {
-    val skies = listOf(
-        listOf(Color(0xFF553E4B), Color(0xFFEA805B), Color(0xFF24233C)),
-        listOf(Color(0xFF16274C), Color(0xFF3C4882), Color(0xFF101323)),
-        listOf(Color(0xFF7EB8D0), Color(0xFF498C6A), Color(0xFF132A27)),
-        listOf(Color(0xFF455C8A), Color(0xFFDF9B65), Color(0xFF29354B))
-    )[index % 4]
-    Box(modifier.clip(RoundedCornerShape(13.dp)).background(Brush.verticalGradient(skies)), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val width = size.width
-            val height = size.height
-            val skyline = Path().apply {
-                moveTo(0f, height * 0.72f)
-                for (i in 0..8) {
-                    val x = width * i / 8f
-                    val bh = height * (0.16f + ((i * 37 + index * 19) % 52) / 100f)
-                    lineTo(x, height - bh)
-                    lineTo(x + width * 0.075f, height - bh)
-                }
-                lineTo(width, height)
-                lineTo(0f, height)
-                close()
+private fun VideoThumbnail(video: RecordedVideo, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var bitmap by remember(video.uri, video.modifiedMillis) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(video.uri, video.modifiedMillis) {
+        bitmap = withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                val file = video.privateFile
+                if (file != null) retriever.setDataSource(file.absolutePath)
+                else retriever.setDataSource(context, video.uri)
+                retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            } catch (_: Exception) {
+                null
+            } finally {
+                retriever.release()
             }
-            drawPath(skyline, Color(0xFF101216).copy(alpha = 0.82f))
-            drawLine(Color.White.copy(alpha = 0.12f), Offset(0f, height * 0.86f), Offset(width, height * 0.86f), 1.dp.toPx())
         }
-        Box(Modifier.size(38.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.38f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.PlayArrow, "تشغيل الفيديو", tint = White, modifier = Modifier.size(25.dp))
+    }
+    Box(modifier.clip(RoundedCornerShape(13.dp)).background(RaisedBlack), contentAlignment = Alignment.Center) {
+        bitmap?.let { Image(bitmap = it.asImageBitmap(), contentDescription = video.displayName, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+        Box(Modifier.size(38.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.48f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.PlayArrow, "تشغيل الفيديو", tint = Color.White, modifier = Modifier.size(25.dp))
         }
     }
 }
@@ -648,6 +817,10 @@ private fun SettingsScreen(
     nightMode: Boolean,
     onNightMode: (Boolean) -> Unit,
     appLanguage: String,
+    storageRoot: String,
+    hideFromGallery: Boolean,
+    onStorageRoot: (String) -> Unit,
+    onHideFromGallery: (Boolean) -> Unit,
     onLanguageChange: (String) -> Unit,
     onPin: () -> Unit
 ) {
@@ -682,13 +855,20 @@ private fun SettingsScreen(
                 )
             }
             SettingGroup {
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Storage, null, tint = White, modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.width(14.dp))
-                    Text("موقع التخزين", color = White, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Text("في الذاكرة  ⌄", color = Muted, fontSize = 12.sp)
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Storage, null, tint = White, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(14.dp))
+                        Text("موقع التخزين", color = White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        Text(if (storageRoot == Environment.DIRECTORY_DCIM) "DCIM" else "Movies", color = Muted, fontSize = 12.sp)
+                    }
+                    Row(Modifier.fillMaxWidth().padding(start = 36.dp, top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SelectPill("Movies", selected = storageRoot == Environment.DIRECTORY_MOVIES, onClick = { onStorageRoot(Environment.DIRECTORY_MOVIES) }, modifier = Modifier.weight(1f))
+                        SelectPill("DCIM", selected = storageRoot == Environment.DIRECTORY_DCIM, onClick = { onStorageRoot(Environment.DIRECTORY_DCIM) }, modifier = Modifier.weight(1f))
+                    }
                 }
             }
+            SettingGroup { SettingToggle(Icons.Filled.PhotoLibrary, "إخفاء مجلد ShadowCam من معرض الصور", hideFromGallery, onHideFromGallery) }
             SettingGroup {
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { showLanguagePicker = true }.padding(vertical = 12.dp),
@@ -697,7 +877,7 @@ private fun SettingsScreen(
                     Icon(Icons.Filled.Language, null, tint = White, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(14.dp))
                     Text("لغة التطبيق", color = White, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Text("$appLanguage  ⌄", color = Muted, fontSize = 12.sp)
+                    Text(if (appLanguage == "en") "English  ⌄" else "العربية  ⌄", color = Muted, fontSize = 12.sp)
                 }
             }
             SettingGroup {
@@ -729,22 +909,22 @@ private fun SettingsScreen(
 private fun LanguagePickerDialog(selected: String, onDismiss: () -> Unit, onSelect: (String) -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF171719))
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(RaisedBlack)
                 .border(1.dp, Hairline, RoundedCornerShape(24.dp)).padding(20.dp)
         ) {
             Text("لغة التطبيق", color = White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             Text("اختر اللغة المفضلة", color = Muted, fontSize = 13.sp)
             Spacer(Modifier.height(16.dp))
-            listOf("العربية", "English").forEach { language ->
+            listOf("ar" to "العربية", "en" to "English").forEach { (code, label) ->
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                        .background(if (selected == language) Color(0x22FF0000) else Color.Transparent)
-                        .clickable { onSelect(language) }.padding(horizontal = 14.dp, vertical = 13.dp),
+                        .background(if (selected == code) Color(0x22FF0000) else Color.Transparent)
+                        .clickable { onSelect(code) }.padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(language, color = White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    if (selected == language) Icon(Icons.Filled.Check, null, tint = NeonRed, modifier = Modifier.size(20.dp))
+                    Text(label, color = White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    if (selected == code) Icon(Icons.Filled.Check, null, tint = NeonRed, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -792,7 +972,7 @@ private fun shadowSwitchColors() = SwitchDefaults.colors(
 private fun SelectPill(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
         modifier.height(37.dp).clip(CircleShape)
-            .background(if (selected) Brush.horizontalGradient(listOf(Color(0xFFFF3939), Color(0xFFD50000))) else Brush.horizontalGradient(listOf(Color(0xFF222224), Color(0xFF19191B))))
+            .background(if (selected) Brush.horizontalGradient(listOf(Color(0xFFFF3939), Color(0xFFD50000))) else Brush.horizontalGradient(listOf(RaisedBlack, CardBlack)))
             .border(1.dp, if (selected) NeonRed else Hairline, CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -818,7 +998,7 @@ private fun NotificationScreen(isRecording: Boolean, elapsedSeconds: Int, onStop
         Spacer(Modifier.height(24.dp))
         Text("الإشعارات", color = White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(12.dp))
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Brush.verticalGradient(listOf(Color(0xFF202022), Color(0xFF151516)))).border(1.dp, Hairline, RoundedCornerShape(24.dp)).padding(17.dp)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Brush.verticalGradient(listOf(RaisedBlack, CardBlack))).border(1.dp, Hairline, RoundedCornerShape(24.dp)).padding(17.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(44.dp).clip(RoundedCornerShape(13.dp)).background(Color(0xFF080808)), contentAlignment = Alignment.Center) {
                     EyeMark(Modifier.size(34.dp))
@@ -848,7 +1028,7 @@ private fun NotificationScreen(isRecording: Boolean, elapsedSeconds: Int, onStop
 @Composable
 private fun QuickTile(modifier: Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, active: Boolean) {
     Column(
-        modifier.height(78.dp).clip(RoundedCornerShape(20.dp)).background(if (active) Color(0xFF1469D8) else Color(0xFF242426)).clickable { }.padding(10.dp),
+        modifier.height(78.dp).clip(RoundedCornerShape(20.dp)).background(if (active) Color(0xFF1469D8) else RaisedBlack).clickable { }.padding(10.dp),
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.Start
     ) {
@@ -861,7 +1041,7 @@ private fun QuickTile(modifier: Modifier, icon: androidx.compose.ui.graphics.vec
 private fun ActionPill(label: String, primary: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector?, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
         modifier.height(46.dp).clip(CircleShape)
-            .background(if (primary) Brush.horizontalGradient(listOf(Color(0xFFFF3939), Color(0xFFD50000))) else Brush.horizontalGradient(listOf(Color(0xFF303033), Color(0xFF242426))))
+            .background(if (primary) Brush.horizontalGradient(listOf(Color(0xFFFF3939), Color(0xFFD50000))) else Brush.horizontalGradient(listOf(RaisedBlack, CardBlack)))
             .clickable(onClick = onClick).padding(horizontal = 15.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
@@ -916,7 +1096,7 @@ private fun PinScreen(pin: String, onDigit: (String) -> Unit, onDelete: () -> Un
 
 @Composable
 private fun PinKey(digit: String, onClick: () -> Unit) {
-    Box(Modifier.size(66.dp).clip(CircleShape).background(Color(0xFF19191B)).border(1.dp, Hairline, CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(66.dp).clip(CircleShape).background(CardBlack).border(1.dp, Hairline, CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Text(digit, color = White, fontSize = 23.sp, fontWeight = FontWeight.Medium)
     }
 }
@@ -939,8 +1119,8 @@ private fun BottomNavigation(
     modifier: Modifier = Modifier
 ) {
     Row(
-        modifier.fillMaxWidth().height(76.dp).shadow(22.dp, CircleShape).clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(Color(0xF01B1B1D), Color(0xEE0A0A0B))))
+        modifier.fillMaxWidth().height(84.dp).clip(CircleShape)
+            .background(Brush.verticalGradient(listOf(RaisedBlack, NearBlack)))
             .border(1.dp, Hairline.copy(alpha = 0.95f), CircleShape)
             .padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -975,7 +1155,7 @@ private fun RoundIconButton(
     size: androidx.compose.ui.unit.Dp = 40.dp,
     tint: Color = White
 ) {
-    Box(Modifier.size(size).clip(CircleShape).background(Color(0xFF111113)).border(1.dp, Hairline, CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size).clip(CircleShape).background(RaisedBlack).border(1.dp, Hairline, CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(size * 0.52f))
     }
 }
