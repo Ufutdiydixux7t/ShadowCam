@@ -35,6 +35,7 @@ object ShadowCamStorage {
     const val KEY_CAMERA_BACK = "camera_back"
     const val KEY_NIGHT_MODE = "night_mode"
     const val KEY_LANGUAGE = "language"
+    const val KEY_PASSWORD_ENABLED = "password_enabled"
 
     fun preferences(context: Context) = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
@@ -126,6 +127,48 @@ object ShadowCamStorage {
     fun playableUri(context: Context, video: RecordedVideo): Uri = video.privateFile?.let { file ->
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     } ?: video.uri
+
+    fun deleteVideo(context: Context, video: RecordedVideo): Boolean = try {
+        video.privateFile?.delete() ?: (context.contentResolver.delete(video.uri, null, null) > 0)
+    } catch (_: Exception) {
+        false
+    }
+
+    /** Keeps the app-owned filename prefix so renamed clips remain visible in ShadowCam. */
+    fun renameVideo(context: Context, video: RecordedVideo, requestedName: String): Boolean {
+        val stem = requestedName.trim().removeSuffixIgnoreCase(".mp4")
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .trim()
+            .trim('.')
+        if (stem.isBlank()) return false
+        val newName = "$VIDEO_PREFIX$stem.mp4"
+        return try {
+            val privateFile = video.privateFile
+            if (privateFile != null) {
+                val destination = File(privateFile.parentFile, newName)
+                !destination.exists() && privateFile.renameTo(destination)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, newName) }
+                context.contentResolver.update(video.uri, values, null, null) > 0
+            } else {
+                @Suppress("DEPRECATION")
+                val pathColumn = MediaStore.Video.Media.DATA
+                val oldPath = context.contentResolver.query(video.uri, arrayOf(pathColumn), null, null, null)
+                    ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                    ?: return false
+                val source = File(oldPath)
+                val destination = File(source.parentFile, newName)
+                if (destination.exists() || !source.renameTo(destination)) return false
+                MediaScannerConnection.scanFile(context, arrayOf(destination.absolutePath), arrayOf("video/mp4"), null)
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun String.removeSuffixIgnoreCase(suffix: String): String =
+        if (endsWith(suffix, ignoreCase = true)) dropLast(suffix.length) else this
 
     /** Moves app-owned public recordings into app-specific storage before hiding the gallery album. */
     fun movePublicVideosToPrivate(context: Context): Boolean {
