@@ -28,6 +28,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,6 +69,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlipCameraAndroid
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -199,7 +203,16 @@ private val englishCopy = mapOf(
     "أدخل الرمز نفسه مرة أخرى للتأكيد." to "Enter the same PIN again to confirm.",
     "الرمزان غير متطابقين. ابدأ من جديد." to "The PINs don't match. Start again.",
     "الرمز غير صحيح. حاول مرة أخرى." to "Incorrect PIN. Try again.",
-    "إخفاء الخيارات" to "Hide options", "إظهار الخيارات" to "Show options"
+    "إخفاء الخيارات" to "Hide options", "إظهار الخيارات" to "Show options",
+    "نظرة عنا" to "About Us", "تطبيق احترافي لتصوير الفيديو في الخلفية بقدرات مخصصة وحماية عالية." to "Professional background video recording app with custom capabilities and high security.",
+    "المطور" to "Developer", "م/ محمد المدي" to "MOHAMMED AL-MADDI", "إغلاق" to "Close",
+    "تغيير كلمة السر" to "Change PIN", "كلمة المرور الحالية" to "Current PIN",
+    "كلمة المرور الجديدة" to "New PIN", "تأكيد كلمة المرور الجديدة" to "Confirm New PIN",
+    "كلمة المرور الحالية غير مكتملة." to "Current PIN incomplete.",
+    "رمز المرور يجب أن يتكون من 4 أرقام." to "PIN must be 4 digits.",
+    "الرمزان غير متطابقين." to "PINs do not match.",
+    "الرمز الحالي غير صحيح." to "Current PIN is incorrect.",
+    "تم تغيير كلمة السر بنجاح" to "PIN changed successfully"
 )
 
 private fun localized(value: String): String {
@@ -514,6 +527,16 @@ private fun ShadowCamApp() {
                                 page = AppPage.Pin
                             }
                         },
+                        onChangePin = { currentPin, newPin ->
+                            val valid = PinSecurity.verifyPin(preferences, currentPin)
+                            if (valid) {
+                                PinSecurity.savePin(preferences, newPin)
+                                showLocalizedToast(context, "تم تغيير كلمة السر بنجاح")
+                                true
+                            } else {
+                                false
+                            }
+                        },
                         nightMode = nightMode,
                         onNightMode = { nightMode = it },
                         appLanguage = appLanguage,
@@ -666,7 +689,7 @@ private fun HomeScreen(
     onSettings: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 18.dp, vertical = 12.dp).padding(bottom = 82.dp),
+        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 18.dp, vertical = 12.dp).padding(bottom = 90.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -811,7 +834,7 @@ private fun GalleryScreen(onTab: (MainTab) -> Unit, refreshKey: Int) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         ScreenHeader("المعرض", onBack = { onTab(MainTab.Home) }, trailing = null)
         if (videos.isEmpty()) {
-            Column(Modifier.weight(1f).fillMaxWidth().padding(bottom = 76.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Column(Modifier.weight(1f).fillMaxWidth().padding(bottom = 84.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Icon(Icons.Filled.PhotoLibrary, null, tint = Muted, modifier = Modifier.size(45.dp))
                 Spacer(Modifier.height(12.dp))
                 Text("لا توجد فيديوهات بعد", color = White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -819,7 +842,7 @@ private fun GalleryScreen(onTab: (MainTab) -> Unit, refreshKey: Int) {
                 Text("ابدأ التسجيل وستظهر مقاطع ShadowCam هنا.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
             }
         } else {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).padding(bottom = 94.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).padding(bottom = 102.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 videos.forEach { video ->
                     VideoCard(
                         video = video,
@@ -1042,6 +1065,7 @@ private fun SettingsScreen(
     onCamera: (Boolean) -> Unit,
     passwordEnabled: Boolean,
     onPassword: (Boolean) -> Unit,
+    onChangePin: (currentPin: String, newPin: String) -> Boolean,
     nightMode: Boolean,
     onNightMode: (Boolean) -> Unit,
     appLanguage: String,
@@ -1052,12 +1076,36 @@ private fun SettingsScreen(
     onLanguageChange: (String) -> Unit
 ) {
     var showLanguagePicker by remember { mutableStateOf(false) }
+    var showAboutUsDialog by remember { mutableStateOf(false) }
+    var showChangePinDialog by remember { mutableStateOf(false) }
     var qualityExpanded by remember { mutableStateOf(false) }
     var cameraExpanded by remember { mutableStateOf(false) }
     var storageExpanded by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         ScreenHeader("الإعدادات", onBack = { onTab(MainTab.Home) }, trailing = null)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp).padding(bottom = 94.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp).padding(bottom = 102.dp)) {
+            // Top Section: Switches / Toggles (App Lock last)
+            SettingGroup { SettingToggle(Icons.Filled.Mic, "تسجيل الصوت", audioEnabled, onAudio) }
+            SettingGroup { SettingToggle(Icons.Filled.PhotoLibrary, "إخفاء مجلد ShadowCam من معرض الصور", hideFromGallery, onHideFromGallery) }
+            SettingGroup { SettingToggle(Icons.Filled.DarkMode, "الوضع الليلي", nightMode, onNightMode) }
+            SettingGroup { SettingToggle(Icons.Filled.Lock, "قفل التطبيق بكلمة سر", passwordEnabled, onPassword) }
+
+            // Change PIN Card (First Card if password enabled)
+            if (passwordEnabled) {
+                SettingGroup {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { showChangePinDialog = true }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Lock, null, tint = White, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(14.dp))
+                        Text("تغيير كلمة السر", color = White, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(25.dp))
+                    }
+                }
+            }
+
+            // Bottom Section: Expandable Cards & Details
             ExpandableSettingCard(Icons.Filled.Videocam, "جودة الفيديو", videoQuality, qualityExpanded, { qualityExpanded = !qualityExpanded }) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("720p", "1080p", "4K").forEach { quality ->
@@ -1065,22 +1113,11 @@ private fun SettingsScreen(
                     }
                 }
             }
-            SettingGroup { SettingToggle(Icons.Filled.Mic, "تسجيل الصوت", audioEnabled, onAudio) }
             ExpandableSettingCard(Icons.Filled.CameraAlt, "الكاميرا الافتراضية", if (cameraIsBack) "خلفية" else "أمامية", cameraExpanded, { cameraExpanded = !cameraExpanded }) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SelectPill("أمامية", selected = !cameraIsBack, onClick = { onCamera(false) }, modifier = Modifier.weight(1f))
                     SelectPill("خلفية", selected = cameraIsBack, onClick = { onCamera(true) }, modifier = Modifier.weight(1f))
                 }
-            }
-            SettingGroup {
-                SettingHeading(Icons.Filled.Notifications, "إشعار التسجيل")
-                Text(
-                    "يبقى إشعار Android مع زر إيقاف التسجيل. ويتبع عرضه على شاشة القفل إعدادات الجهاز.",
-                    color = Muted,
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp,
-                    modifier = Modifier.padding(start = 36.dp, bottom = 10.dp, end = 4.dp)
-                )
             }
             ExpandableSettingCard(Icons.Filled.Storage, "موقع التخزين", if (storageRoot == Environment.DIRECTORY_DCIM) "DCIM" else "Movies", storageExpanded, { storageExpanded = !storageExpanded }) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1088,7 +1125,6 @@ private fun SettingsScreen(
                     SelectPill("DCIM", selected = storageRoot == Environment.DIRECTORY_DCIM, onClick = { onStorageRoot(Environment.DIRECTORY_DCIM) }, modifier = Modifier.weight(1f))
                 }
             }
-            SettingGroup { SettingToggle(Icons.Filled.PhotoLibrary, "إخفاء مجلد ShadowCam من معرض الصور", hideFromGallery, onHideFromGallery) }
             SettingGroup {
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { showLanguagePicker = true }.padding(vertical = 12.dp),
@@ -1097,13 +1133,22 @@ private fun SettingsScreen(
                     Icon(Icons.Filled.Language, null, tint = White, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(14.dp))
                     Text("لغة التطبيق", color = White, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Text(if (appLanguage == "en") "English  ⌄" else "العربية  ⌄", color = Muted, fontSize = 12.sp)
+                    Text(if (appLanguage == "en") "English" else "العربية", color = Muted, fontSize = 12.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(25.dp))
                 }
             }
-            SettingGroup { SettingToggle(Icons.Filled.Lock, "قفل التطبيق بكلمة سر", passwordEnabled, onPassword) }
-            SettingGroup { SettingToggle(Icons.Filled.DarkMode, "الوضع الليلي", nightMode, onNightMode) }
-            Spacer(Modifier.height(6.dp))
-            Text("الإشعار يظل ظاهرًا أثناء التسجيل لضمان وضوح حالة التطبيق.", color = Muted, fontSize = 11.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp))
+            SettingGroup {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { showAboutUsDialog = true }.padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Info, null, tint = White, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Text("نظرة عنا", color = White, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Muted, modifier = Modifier.size(25.dp))
+                }
+            }
         }
     }
     if (showLanguagePicker) {
@@ -1114,6 +1159,15 @@ private fun SettingsScreen(
                 onLanguageChange(language)
                 showLanguagePicker = false
             }
+        )
+    }
+    if (showAboutUsDialog) {
+        AboutUsDialog(onDismiss = { showAboutUsDialog = false })
+    }
+    if (showChangePinDialog) {
+        ChangePinDialog(
+            onDismiss = { showChangePinDialog = false },
+            onConfirm = { curr, newP, _ -> onChangePin(curr, newP) }
         )
     }
 }
@@ -1181,19 +1235,116 @@ private fun LanguagePickerDialog(selected: String, onDismiss: () -> Unit, onSele
 }
 
 @Composable
-private fun SettingGroup(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(bottom = 1.dp)) {
-        content()
-        androidx.compose.material3.HorizontalDivider(color = Hairline.copy(alpha = 0.72f), thickness = 1.dp)
+private fun ChangePinDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (currentPin: String, newPin: String, confirmPin: String) -> Boolean
+) {
+    var currentPin by remember { mutableStateOf("") }
+    var newPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(RaisedBlack)
+                .border(1.dp, Hairline, RoundedCornerShape(24.dp)).padding(20.dp)
+        ) {
+            Text("تغيير كلمة السر", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(14.dp))
+            PinInputField(label = "كلمة المرور الحالية", value = currentPin, onValueChange = { if (it.length <= 4) currentPin = it })
+            Spacer(Modifier.height(10.dp))
+            PinInputField(label = "كلمة المرور الجديدة", value = newPin, onValueChange = { if (it.length <= 4) newPin = it })
+            Spacer(Modifier.height(10.dp))
+            PinInputField(label = "تأكيد كلمة المرور الجديدة", value = confirmPin, onValueChange = { if (it.length <= 4) confirmPin = it })
+            if (!errorMessage.isNullOrBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(errorMessage!!, color = NeonRed, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DialogButton("إلغاء", primary = false, modifier = Modifier.weight(1f), onClick = onDismiss)
+                DialogButton("حفظ", primary = true, modifier = Modifier.weight(1f), onClick = {
+                    if (currentPin.length < 4) {
+                        errorMessage = "كلمة المرور الحالية غير مكتملة."
+                    } else if (newPin.length < 4) {
+                        errorMessage = "رمز المرور يجب أن يتكون من 4 أرقام."
+                    } else if (newPin != confirmPin) {
+                        errorMessage = "الرمزان غير متطابقين."
+                    } else {
+                        val success = onConfirm(currentPin, newPin, confirmPin)
+                        if (success) {
+                            onDismiss()
+                        } else {
+                            errorMessage = "الرمز الحالي غير صحيح."
+                        }
+                    }
+                })
+            }
+        }
     }
 }
 
 @Composable
-private fun SettingHeading(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = White, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(14.dp))
-        Text(label, color = White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+private fun PinInputField(label: String, value: String, onValueChange: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Text(label, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp))
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CardBlack)
+                .border(1.dp, Hairline, RoundedCornerShape(12.dp)).padding(horizontal = 13.dp, vertical = 10.dp)
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = { newValue -> if (newValue.all { it.isDigit() }) onValueChange(newValue) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                visualTransformation = PasswordVisualTransformation(),
+                textStyle = TextStyle(color = White, fontSize = 16.sp, letterSpacing = 3.sp),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(NeonRed),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun AboutUsDialog(onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(RaisedBlack)
+                .border(1.dp, Hairline, RoundedCornerShape(24.dp)).padding(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            EyeMark(Modifier.size(68.dp))
+            Spacer(Modifier.height(12.dp))
+            BrandName(24)
+            Spacer(Modifier.height(4.dp))
+            Text("v1.0.0", color = Muted, fontSize = 12.sp)
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "تطبيق احترافي لتصوير الفيديو في الخلفية بقدرات مخصصة وحماية عالية.",
+                color = Muted,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                lineHeight = 18.sp
+            )
+            Spacer(Modifier.height(18.dp))
+            androidx.compose.material3.HorizontalDivider(color = Hairline, thickness = 1.dp)
+            Spacer(Modifier.height(14.dp))
+            Text("المطور", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(4.dp))
+            Text("م/ محمد المدي", color = White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("MOHAMMED AL-MADDI", color = NeonRed, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
+            Spacer(Modifier.height(20.dp))
+            DialogButton("إغلاق", primary = true, modifier = Modifier.fillMaxWidth(), onClick = onDismiss)
+        }
+    }
+}
+
+@Composable
+private fun SettingGroup(content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 1.dp)) {
+        content()
+        androidx.compose.material3.HorizontalDivider(color = Hairline.copy(alpha = 0.72f), thickness = 1.dp)
     }
 }
 
@@ -1313,10 +1464,10 @@ private fun BottomNavigation(
     modifier: Modifier = Modifier
 ) {
     Row(
-        modifier.fillMaxWidth().height(66.dp).clip(CircleShape)
+        modifier.fillMaxWidth().height(74.dp).clip(CircleShape)
             .background(Brush.verticalGradient(listOf(RaisedBlack, NearBlack)))
             .border(1.dp, Hairline.copy(alpha = 0.95f), CircleShape)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
