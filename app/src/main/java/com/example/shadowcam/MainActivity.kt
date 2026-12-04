@@ -1,9 +1,19 @@
 package com.example.shadowcam
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -36,6 +46,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.ArrowBack
@@ -73,6 +84,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +102,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -97,6 +110,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
 import com.example.shadowcam.ui.theme.ShadowCamTheme
 import kotlinx.coroutines.delay
 
@@ -123,33 +137,82 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun startCameraRecordingService(context: Context, cameraIsBack: Boolean, quality: String, audioEnabled: Boolean) {
+    val intent = Intent(context, CameraRecordingService::class.java).apply {
+        action = CameraRecordingService.ACTION_START
+        putExtra(CameraRecordingService.EXTRA_LENS_FACING, if (cameraIsBack) CameraSelector.LENS_FACING_BACK else CameraSelector.LENS_FACING_FRONT)
+        putExtra(CameraRecordingService.EXTRA_QUALITY, quality)
+        putExtra(CameraRecordingService.EXTRA_AUDIO, audioEnabled)
+    }
+    try {
+        ContextCompat.startForegroundService(context, intent)
+    } catch (exception: RuntimeException) {
+        Toast.makeText(context, "تعذر بدء التسجيل: ${exception.localizedMessage ?: "تحقق من الأذونات"}", Toast.LENGTH_LONG).show()
+    }
+}
+
 @Composable
 private fun ShadowCamApp() {
     var page by remember { mutableStateOf(AppPage.Splash) }
     var selectedTab by remember { mutableStateOf(MainTab.Home) }
-    var isRecording by remember { mutableStateOf(false) }
-    var elapsedSeconds by remember { mutableStateOf(0) }
+    val context = LocalContext.current
+    val isRecording = CameraRecordingState.isRecording
+    val elapsedSeconds = CameraRecordingState.elapsedSeconds
     var cameraIsBack by remember { mutableStateOf(true) }
     var videoQuality by remember { mutableStateOf("1080p") }
     var audioEnabled by remember { mutableStateOf(true) }
-    var notificationsEnabled by remember { mutableStateOf(true) }
     var passwordEnabled by remember { mutableStateOf(true) }
     var nightMode by remember { mutableStateOf(true) }
     var pin by remember { mutableStateOf("") }
     var showMenuFor by remember { mutableStateOf<Int?>(null) }
     var appLanguage by remember { mutableStateOf("العربية") }
 
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        val required = buildList {
+            add(Manifest.permission.CAMERA)
+            if (audioEnabled) add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val missing = required.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) {
+            startCameraRecordingService(context, cameraIsBack, videoQuality, audioEnabled)
+        } else {
+            val notificationDenied = Build.VERSION.SDK_INT >= 33 && Manifest.permission.POST_NOTIFICATIONS in missing
+            val message = if (notificationDenied) {
+                "اسمح بإشعارات ShadowCam ليبقى التسجيل واضحًا ويمكن إيقافه من شاشة القفل."
+            } else if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P && Manifest.permission.WRITE_EXTERNAL_STORAGE in missing) {
+                "يلزم إذن التخزين لحفظ الفيديو على هذا الإصدار من Android."
+            } else {
+                "يحتاج التسجيل إلى إذن الكاميرا" + if (audioEnabled) " والميكروفون." else "."
+            }
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun requestRecordingStart() {
+        val required = mutableListOf(Manifest.permission.CAMERA)
+        if (audioEnabled) required += Manifest.permission.RECORD_AUDIO
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) required += Manifest.permission.WRITE_EXTERNAL_STORAGE
+        if (Build.VERSION.SDK_INT >= 33) required += Manifest.permission.POST_NOTIFICATIONS
+        val missing = required.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) {
+            startCameraRecordingService(context, cameraIsBack, videoQuality, audioEnabled)
+        } else {
+            permissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    fun requestRecordingStop() {
+        context.startService(Intent(context, CameraRecordingService::class.java).setAction(CameraRecordingService.ACTION_STOP))
+    }
+
     LaunchedEffect(Unit) {
         delay(1_500)
         if (page == AppPage.Splash) page = AppPage.Home
     }
-    LaunchedEffect(isRecording) {
-        while (isRecording) {
-            delay(1_000)
-            elapsedSeconds += 1
-        }
-    }
-
     val goToTab: (MainTab) -> Unit = { tab ->
         selectedTab = tab
         page = when (tab) {
@@ -172,17 +235,20 @@ private fun ShadowCamApp() {
                         videoQuality = videoQuality,
                         audioEnabled = audioEnabled,
                         onRecord = {
-                            if (isRecording) {
-                                isRecording = false
-                                elapsedSeconds = 0
-                            } else {
-                                isRecording = true
-                                elapsedSeconds = 0
-                            }
+                            if (isRecording) requestRecordingStop() else requestRecordingStart()
                         },
-                        onCamera = { cameraIsBack = !cameraIsBack },
-                        onQuality = { videoQuality = if (videoQuality == "1080p") "720p" else "1080p" },
-                        onAudio = { audioEnabled = !audioEnabled },
+                        onCamera = {
+                            if (isRecording) Toast.makeText(context, "أوقف التسجيل أولًا لتغيير الكاميرا.", Toast.LENGTH_SHORT).show()
+                            else cameraIsBack = !cameraIsBack
+                        },
+                        onQuality = {
+                            if (isRecording) Toast.makeText(context, "أوقف التسجيل أولًا لتغيير الجودة.", Toast.LENGTH_SHORT).show()
+                            else videoQuality = if (videoQuality == "1080p") "720p" else "1080p"
+                        },
+                        onAudio = {
+                            if (isRecording) Toast.makeText(context, "أوقف التسجيل أولًا لتغيير إعداد الصوت.", Toast.LENGTH_SHORT).show()
+                            else audioEnabled = !audioEnabled
+                        },
                         onSettings = { page = AppPage.Settings; selectedTab = MainTab.Settings },
                         onNotification = { page = AppPage.Notification }
                     )
@@ -194,13 +260,11 @@ private fun ShadowCamApp() {
                     AppPage.Settings -> SettingsScreen(
                         onTab = goToTab,
                         videoQuality = videoQuality,
-                        onQuality = { videoQuality = it },
+                        onQuality = { if (!isRecording) videoQuality = it else Toast.makeText(context, "أوقف التسجيل أولًا لتغيير الجودة.", Toast.LENGTH_SHORT).show() },
                         audioEnabled = audioEnabled,
-                        onAudio = { audioEnabled = it },
+                        onAudio = { if (!isRecording) audioEnabled = it else Toast.makeText(context, "أوقف التسجيل أولًا لتغيير إعداد الصوت.", Toast.LENGTH_SHORT).show() },
                         cameraIsBack = cameraIsBack,
-                        onCamera = { cameraIsBack = it },
-                        notificationsEnabled = notificationsEnabled,
-                        onNotifications = { notificationsEnabled = it },
+                        onCamera = { if (!isRecording) cameraIsBack = it else Toast.makeText(context, "أوقف التسجيل أولًا لتغيير الكاميرا.", Toast.LENGTH_SHORT).show() },
                         passwordEnabled = passwordEnabled,
                         onPassword = { passwordEnabled = it; if (it) page = AppPage.Pin },
                         nightMode = nightMode,
@@ -213,8 +277,7 @@ private fun ShadowCamApp() {
                         isRecording = isRecording,
                         elapsedSeconds = elapsedSeconds,
                         onStop = {
-                            isRecording = false
-                            elapsedSeconds = 0
+                            requestRecordingStop()
                             page = AppPage.Home
                         },
                         onHidePanel = { page = AppPage.Home }
@@ -370,6 +433,26 @@ private fun HomeScreen(
                 Text("جاري التسجيل الآن", color = White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
+        if (isRecording) {
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier.fillMaxWidth().height(168.dp).clip(RoundedCornerShape(22.dp))
+                    .border(1.dp, NeonRed.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+            ) {
+                CameraPreview(Modifier.fillMaxSize())
+                Row(
+                    Modifier.align(Alignment.BottomStart).padding(10.dp)
+                        .clip(CircleShape).background(Color.Black.copy(alpha = 0.62f))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(NeonRed))
+                    Spacer(Modifier.width(6.dp))
+                    Text("معاينة مباشرة", color = White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
         Column(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -382,7 +465,7 @@ private fun HomeScreen(
             Text(if (isRecording) "اضغط للإيقاف" else "اضغط للبدء", color = White, fontSize = 17.sp, fontWeight = FontWeight.Medium)
             if (isRecording) {
                 Spacer(Modifier.height(8.dp))
-                Text("حالة توضيحية — لا يتم حفظ فيديو", color = Muted, fontSize = 11.sp)
+                Text("يحفظ الفيديو في Movies/ShadowCam", color = Muted, fontSize = 11.sp)
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -401,6 +484,23 @@ private fun HomeScreen(
         }
         Spacer(Modifier.height(14.dp))
     }
+}
+
+@Composable
+private fun CameraPreview(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val previewView = remember(context) {
+        PreviewView(context).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
+    DisposableEffect(previewView) {
+        val provider = previewView.surfaceProvider
+        CameraPreviewBridge.attachSurfaceProvider(provider)
+        onDispose { CameraPreviewBridge.detachSurfaceProvider(provider) }
+    }
+    AndroidView(factory = { previewView }, modifier = modifier)
 }
 
 @Composable
@@ -543,8 +643,6 @@ private fun SettingsScreen(
     onAudio: (Boolean) -> Unit,
     cameraIsBack: Boolean,
     onCamera: (Boolean) -> Unit,
-    notificationsEnabled: Boolean,
-    onNotifications: (Boolean) -> Unit,
     passwordEnabled: Boolean,
     onPassword: (Boolean) -> Unit,
     nightMode: Boolean,
@@ -573,7 +671,16 @@ private fun SettingsScreen(
                     SelectPill("خلفية", selected = cameraIsBack, onClick = { onCamera(true) }, modifier = Modifier.weight(1f))
                 }
             }
-            SettingGroup { SettingToggle(Icons.Filled.Notifications, "إظهار إشعار التسجيل", notificationsEnabled, onNotifications) }
+            SettingGroup {
+                SettingHeading(Icons.Filled.Notifications, "إشعار التسجيل")
+                Text(
+                    "يبقى إشعار Android مع زر إيقاف التسجيل. ويتبع عرضه على شاشة القفل إعدادات الجهاز.",
+                    color = Muted,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(start = 36.dp, bottom = 10.dp, end = 4.dp)
+                )
+            }
             SettingGroup {
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Storage, null, tint = White, modifier = Modifier.size(22.dp))
