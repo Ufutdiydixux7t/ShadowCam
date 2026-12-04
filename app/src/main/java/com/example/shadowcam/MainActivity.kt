@@ -23,11 +23,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -46,6 +48,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FlipCameraAndroid
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
@@ -134,6 +137,7 @@ private fun ShadowCamApp() {
     var nightMode by remember { mutableStateOf(true) }
     var pin by remember { mutableStateOf("") }
     var showMenuFor by remember { mutableStateOf<Int?>(null) }
+    var appLanguage by remember { mutableStateOf("العربية") }
 
     LaunchedEffect(Unit) {
         delay(1_500)
@@ -180,17 +184,14 @@ private fun ShadowCamApp() {
                         onQuality = { videoQuality = if (videoQuality == "1080p") "720p" else "1080p" },
                         onAudio = { audioEnabled = !audioEnabled },
                         onSettings = { page = AppPage.Settings; selectedTab = MainTab.Settings },
-                        onNotification = { page = AppPage.Notification },
-                        onNavigate = goToTab
+                        onNotification = { page = AppPage.Notification }
                     )
                     AppPage.Gallery -> GalleryScreen(
-                        selectedTab = selectedTab,
                         onTab = goToTab,
                         menuFor = showMenuFor,
                         onMenu = { showMenuFor = if (showMenuFor == it) null else it }
                     )
                     AppPage.Settings -> SettingsScreen(
-                        selectedTab = selectedTab,
                         onTab = goToTab,
                         videoQuality = videoQuality,
                         onQuality = { videoQuality = it },
@@ -204,6 +205,8 @@ private fun ShadowCamApp() {
                         onPassword = { passwordEnabled = it; if (it) page = AppPage.Pin },
                         nightMode = nightMode,
                         onNightMode = { nightMode = it },
+                        appLanguage = appLanguage,
+                        onLanguageChange = { appLanguage = it },
                         onPin = { pin = ""; page = AppPage.Pin }
                     )
                     AppPage.Notification -> NotificationScreen(
@@ -230,6 +233,15 @@ private fun ShadowCamApp() {
                         },
                         onDelete = { if (pin.isNotEmpty()) pin = pin.dropLast(1) },
                         onBack = { page = AppPage.Settings; selectedTab = MainTab.Settings }
+                    )
+                }
+                if (page == AppPage.Home || page == AppPage.Gallery || page == AppPage.Settings) {
+                    BottomNavigation(
+                        selected = selectedTab,
+                        onSelect = goToTab,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 22.dp, vertical = 12.dp)
                     )
                 }
             }
@@ -334,11 +346,10 @@ private fun HomeScreen(
     onQuality: () -> Unit,
     onAudio: () -> Unit,
     onSettings: () -> Unit,
-    onNotification: () -> Unit,
-    onNavigate: (MainTab) -> Unit
+    onNotification: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 18.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 18.dp, vertical = 12.dp).padding(bottom = 82.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -389,7 +400,6 @@ private fun HomeScreen(
             )
         }
         Spacer(Modifier.height(14.dp))
-        BottomNavigation(selected = MainTab.Home, onSelect = onNavigate)
     }
 }
 
@@ -434,16 +444,15 @@ private fun ControlCard(modifier: Modifier, icon: androidx.compose.ui.graphics.v
 }
 
 @Composable
-private fun GalleryScreen(selectedTab: MainTab, onTab: (MainTab) -> Unit, menuFor: Int?, onMenu: (Int) -> Unit) {
+private fun GalleryScreen(onTab: (MainTab) -> Unit, menuFor: Int?, onMenu: (Int) -> Unit) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         ScreenHeader("المعرض", onBack = { onTab(MainTab.Home) }, trailing = null)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).padding(bottom = 94.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             VideoCard(0, "4 ديسمبر - 3:45 عصراً", "12:30 دقيقة", "250 MB", menuFor == 0, { onMenu(0) })
             VideoCard(1, "3 ديسمبر - 8:20 مساءً", "08:15 دقيقة", "180 MB", menuFor == 1, { onMenu(1) })
             VideoCard(2, "2 ديسمبر - 6:10 مساءً", "15:24 دقيقة", "320 MB", menuFor == 2, { onMenu(2) })
             VideoCard(3, "1 ديسمبر - 5:12 مساءً", "20:10 دقيقة", "420 MB", menuFor == 3, { onMenu(3) })
         }
-        BottomNavigation(selected = selectedTab, onSelect = onTab)
     }
 }
 
@@ -527,7 +536,6 @@ private fun ScenicThumbnail(index: Int, modifier: Modifier = Modifier) {
 
 @Composable
 private fun SettingsScreen(
-    selectedTab: MainTab,
     onTab: (MainTab) -> Unit,
     videoQuality: String,
     onQuality: (String) -> Unit,
@@ -541,11 +549,14 @@ private fun SettingsScreen(
     onPassword: (Boolean) -> Unit,
     nightMode: Boolean,
     onNightMode: (Boolean) -> Unit,
+    appLanguage: String,
+    onLanguageChange: (String) -> Unit,
     onPin: () -> Unit
 ) {
+    var showLanguagePicker by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         ScreenHeader("الإعدادات", onBack = { onTab(MainTab.Home) }, trailing = null)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp).padding(bottom = 94.dp)) {
             SettingGroup {
                 SettingHeading(Icons.Filled.Videocam, "جودة الفيديو")
                 Row(Modifier.fillMaxWidth().padding(start = 38.dp, top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -572,6 +583,17 @@ private fun SettingsScreen(
                 }
             }
             SettingGroup {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { showLanguagePicker = true }.padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Language, null, tint = White, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Text("لغة التطبيق", color = White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text("$appLanguage  ⌄", color = Muted, fontSize = 12.sp)
+                }
+            }
+            SettingGroup {
                 Row(Modifier.fillMaxWidth().clickable(onClick = onPin).padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Lock, null, tint = White, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(14.dp))
@@ -583,7 +605,42 @@ private fun SettingsScreen(
             Spacer(Modifier.height(6.dp))
             Text("الإشعار يظل ظاهرًا أثناء التسجيل لضمان وضوح حالة التطبيق.", color = Muted, fontSize = 11.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp))
         }
-        BottomNavigation(selected = selectedTab, onSelect = onTab)
+    }
+    if (showLanguagePicker) {
+        LanguagePickerDialog(
+            selected = appLanguage,
+            onDismiss = { showLanguagePicker = false },
+            onSelect = { language ->
+                onLanguageChange(language)
+                showLanguagePicker = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun LanguagePickerDialog(selected: String, onDismiss: () -> Unit, onSelect: (String) -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF171719))
+                .border(1.dp, Hairline, RoundedCornerShape(24.dp)).padding(20.dp)
+        ) {
+            Text("لغة التطبيق", color = White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Text("اختر اللغة المفضلة", color = Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(16.dp))
+            listOf("العربية", "English").forEach { language ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .background(if (selected == language) Color(0x22FF0000) else Color.Transparent)
+                        .clickable { onSelect(language) }.padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(language, color = White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    if (selected == language) Icon(Icons.Filled.Check, null, tint = NeonRed, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
     }
 }
 
@@ -771,29 +828,35 @@ private fun ScreenHeader(title: String, onBack: () -> Unit, trailing: androidx.c
 @Composable
 private fun BottomNavigation(
     selected: MainTab,
-    onSelect: (MainTab) -> Unit
+    onSelect: (MainTab) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(Color(0xCC080808)).border(1.dp, Hairline.copy(alpha = 0.7f), RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceAround,
+        modifier.fillMaxWidth().height(76.dp).shadow(22.dp, CircleShape).clip(CircleShape)
+            .background(Brush.verticalGradient(listOf(Color(0xF01B1B1D), Color(0xEE0A0A0B))))
+            .border(1.dp, Hairline.copy(alpha = 0.95f), CircleShape)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        BottomItem("المعرض", Icons.Filled.PhotoLibrary, selected == MainTab.Gallery) { onSelect(MainTab.Gallery) }
-        BottomItem("الرئيسية", Icons.Filled.Home, selected == MainTab.Home) { onSelect(MainTab.Home) }
-        BottomItem("الإعدادات", Icons.Filled.Settings, selected == MainTab.Settings) { onSelect(MainTab.Settings) }
+        // RTL layout places the first item at the right; this order keeps Settings right and Gallery left.
+        BottomItem(Modifier.weight(1f).fillMaxHeight(), "الإعدادات", Icons.Filled.Settings, selected == MainTab.Settings) { onSelect(MainTab.Settings) }
+        BottomItem(Modifier.weight(1f).fillMaxHeight(), "الرئيسية", Icons.Filled.Home, selected == MainTab.Home) { onSelect(MainTab.Home) }
+        BottomItem(Modifier.weight(1f).fillMaxHeight(), "المعرض", Icons.Filled.PhotoLibrary, selected == MainTab.Gallery) { onSelect(MainTab.Gallery) }
     }
 }
 
 @Composable
-private fun BottomItem(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, onClick: () -> Unit) {
+private fun BottomItem(modifier: Modifier, label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, onClick: () -> Unit) {
     Column(
-        Modifier.clip(RoundedCornerShape(13.dp)).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        modifier.clip(CircleShape).background(if (selected) Color(0x24FF0000) else Color.Transparent)
+            .clickable(onClick = onClick).padding(vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Icon(icon, contentDescription = label, tint = if (selected) NeonRed else Muted, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = label, tint = if (selected) NeonRed else Muted, modifier = Modifier.size(21.dp))
         Spacer(Modifier.height(3.dp))
         Text(label, color = if (selected) NeonRed else Color(0xFFC5C5C7), fontSize = 10.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-        if (selected) Spacer(Modifier.padding(top = 2.dp).width(42.dp).height(2.dp).clip(CircleShape).background(NeonRed))
     }
 }
 
